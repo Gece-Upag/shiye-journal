@@ -16,6 +16,20 @@ apply(plugin = "org.jetbrains.kotlin.plugin.compose")
 apply(plugin = "org.jetbrains.kotlin.plugin.serialization")
 apply(plugin = "com.google.devtools.ksp")
 
+// ----------------------------------------------------------------------
+// release 签名用的密钥
+// ----------------------------------------------------------------------
+// 之前每次交付都是构建完再手动 zipalign + apksigner 签，用的是本机这把
+// Android 调试密钥。现在固化进构建脚本：assembleRelease 直接产出可安装的
+// 已签名 APK，既不会"忘了签"，也不会哪次手滑换了另一把密钥。
+//
+// 刻意**不换密钥**：Android 只允许同一签名的包覆盖安装，换密钥就得先卸载，
+// 手机上的日记会一起没掉。真要换正式密钥，必须先备份数据并明确知道要重装。
+// 密钥只在开发者本机（不进版本库），文件不存在时不设签名，构建照样能出包。
+val localReleaseKeystore = file(
+    "${System.getProperty("user.home")}/.android/debug.keystore"
+)
+
 android {
     namespace = "com.shiye.journal"
     // 依赖（Compose 1.12.1、Lifecycle 2.11.0 等）要求 compileSdk ≥ 37，
@@ -32,8 +46,10 @@ android {
         // 规格要求最低 Android 8.0（API 26），AS 模板默认 24，已按要求上调
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        // versionCode 必须单调递增：降到比已安装的还小会被系统拒绝覆盖安装。
+        // versionName 是设置页「关于」里显示给用户的那个号。
+        versionCode = 2
+        versionName = "1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -44,8 +60,22 @@ android {
         includeInBundle = false
     }
 
+    signingConfigs {
+        if (localReleaseKeystore.exists()) {
+            create("localRelease") {
+                storeFile = localReleaseKeystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (localReleaseKeystore.exists()) {
+                signingConfig = signingConfigs.getByName("localRelease")
+            }
             // R8：删掉用不到的代码与资源。
             // 这是启动速度上收益最大的一项 —— 冷启动有相当一部分时间花在
             // 类加载与校验上，代码越少越快；APK 变小也少读一点闪存。

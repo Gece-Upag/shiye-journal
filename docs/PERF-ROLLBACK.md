@@ -62,29 +62,33 @@ git diff baseline-pre-perf HEAD -- <文件>           # 某个文件改了什么
 ## 三、怎么验证 / 怎么自己量启动时间
 
 ```bash
-export JAVA_HOME="D:/Android/Android studio/jbr"
+export JAVA_HOME="/path/to/jdk-21"
 export PATH="$JAVA_HOME/bin:$PATH"
-./gradlew testDebugUnitTest --console=plain      # 251 个单测，优化前后都全过
+./gradlew testDebugUnitTest --console=plain      # 256 个单测，优化前后都全过
 ./gradlew assembleDebug --console=plain
 ./gradlew assembleRelease --console=plain
 ```
 
-release 包默认未签名，装不进手机。用 debug key 签一下（仅本地验证）：
+**release 包已由构建脚本自动签名**，产物 `app/build/outputs/apk/release/app-release.apk`
+可以直接安装，不用再手动 zipalign / apksigner。签名配置在 `app/build.gradle.kts`
+的 `signingConfigs.localRelease`，用的是本机 `~/.android/debug.keystore`
+（与 debug 包同一把 key），所以能直接覆盖安装，不用先卸载。
+
+换到没有这把密钥的机器上时，脚本会跳过签名配置、退回产出未签名包，
+此时才需要手动签（仅本地验证用）：
 
 ```bash
-BUILD_TOOLS="${ANDROID_HOME:-$HOME/Android/Sdk}/build-tools/36.1.0"
+BT="${ANDROID_HOME:-$HOME/Android/Sdk}/build-tools/36.1.0"
 
-"$BUILD_TOOLS/zipalign" -f -p 4 \
+"$BT/zipalign" -f -p 4 \
   app/build/outputs/apk/release/app-release-unsigned.apk \
   app/build/outputs/apk/release/shiye-release-aligned.apk
-"$BUILD_TOOLS/apksigner" sign \
+"$BT/apksigner" sign \
   --ks "$HOME/.android/debug.keystore" --ks-key-alias androiddebugkey \
   --ks-pass pass:android --key-pass pass:android \
   --out app/build/outputs/apk/release/shiye-release-signed.apk \
   app/build/outputs/apk/release/shiye-release-aligned.apk
 ```
-
-因为用的是和 debug 包同一把 key，可以直接覆盖安装，不用先卸载。
 
 **量冷启动**（手机连 USB）：
 

@@ -12,19 +12,37 @@ import kotlinx.coroutines.sync.withLock
  *
  * 规格要求"不得只靠颜色表达状态"，所以四个状态在 UI 上都配了文字，
  * [FAILED] 还额外提供重试入口。
+ *
+ * 文案放在这里而不是画在 UI 上，是因为**它的长度会影响布局**：
+ * 自动保存会在不到一秒内走过 IDLE → SAVING → SAVED，
+ * 徽章宽度若跟着文字变，顶栏会被重排，整页内容抖一下（见 [AUTOSAVE_LABEL_CHARS]）。
  */
-enum class SaveState {
+enum class SaveState(val label: String) {
     /** 从未改动，或刚加载完 */
-    IDLE,
+    IDLE("未改动"),
 
     /** 正在写入数据库 */
-    SAVING,
+    SAVING("保存中"),
 
     /** 最新改动已落库 */
-    SAVED,
+    SAVED("已保存"),
 
     /** 写入失败；内容仍在内存里，可重试 */
-    FAILED
+    FAILED("保存失败");
+
+    companion object {
+        /**
+         * 自动保存会经过的三个状态（[IDLE] / [SAVING] / [SAVED]）文案的全角字数。
+         *
+         * 中文等宽，字数相同宽度就相同 —— 这是"保存状态切换不引起布局重排"的保证。
+         * UI 拿它给徽章预留最小宽度；单测拿它拦住"顺手加个省略号"这类改动：
+         * 原来的 `保存中…` 比 `已保存` 宽一个全角字，就是日记编辑页保存时晃一下的原因。
+         *
+         * [FAILED] 是 4 个字：它是异常路径，出现时下方还有一条失败提示横幅，
+         * 布局本来就要变，不必为它牺牲常态的紧凑度。
+         */
+        const val AUTOSAVE_LABEL_CHARS = 3
+    }
 }
 
 /**

@@ -204,4 +204,19 @@ class AutosaveQueueTest {
         registry.flushAll()
         assertEquals("注销后不应再被触发", 3, flushed)
     }
+
+    @Test
+    fun `自动保存经过的三个状态文案等宽`() {
+        // 保存徽章在编辑页顶栏里：宽度跟着文字变，左侧只读日期的可用宽度就跟着变，
+        // 日期一旦被挤到换行，整页内容会上下抖一次。中文等宽，字数一致即宽度一致。
+        listOf(SaveState.IDLE, SaveState.SAVING, SaveState.SAVED).forEach { state ->
+            assertEquals(
+                "${state.name} 的文案「${state.label}」字数变了，保存时顶栏会重排",
+                SaveState.AUTOSAVE_LABEL_CHARS,
+                state.label.length
+            )
+        }
+        // 失败态要写清楚，它是异常路径，下方同时有横幅，允许徽章撑宽
+        assertEquals("保存失败", SaveState.FAILED.label)
+    }
 }

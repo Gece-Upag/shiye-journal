@@ -5,13 +5,16 @@
 
 ---
 
-## 环境基线（本机，2026-10-15 实测）
+## 环境基线（开发机，2026-10-15 实测）
+
+下表里的路径是**开发机上的实际位置**，别人按自己的机器替换即可，
+版本组合（Kotlin / KSP / Room 等）才是需要对齐的部分。
 
 | 项 | 值 |
 |---|---|
-| JDK | `D:\Android\Android studio\jbr`（OpenJDK 21.0.9，不在 PATH，构建需显式指定 JAVA_HOME） |
-| Android SDK | `D:\Android\SDK`；仅 `android-36.1`（API 36）、build-tools 36.1.0 / 37.0.0、platform-tools；**无 cmdline-tools** |
-| Gradle | 9.3.1（wrapper 指向本地 zip，离线可用） |
+| JDK | OpenJDK 21（开发机用 Android Studio 自带的 `jbr`，不在 PATH，构建需显式指定 JAVA_HOME） |
+| Android SDK | 需 platform 37 + build-tools 36.1.0；开发机曾只有 `android-36.1`（API 36）与 platform-tools |
+| Gradle | 9.3.1（wrapper 自动下载） |
 | AGP | 9.1.1 |
 | Kotlin | **2.3.10**（AGP 9 自带 2.2.10，因 KSP 冲突在根 buildscript 里升到 2.3.10，KSP 同步升到 2.3.6） |
 | minSdk / targetSdk / compileSdk | 26 / 36 / `release(36){minorApiLevel=1}` |
@@ -20,17 +23,17 @@
 已知的坑：本机出现过直连 `repo1.maven.org` 与 `dl.google.com` 超时的情况（关 VPN 时），
 此时 Gradle 会依次重试到镜像源。官方源可用时镜像不会被访问。
 
-构建命令（本机，命令行方式）：
+构建命令（命令行方式）：
 
 ```bash
-cd /e/working/journal_app
-export JAVA_HOME="D:/Android/Android studio/jbr"
+# JAVA_HOME 指向任意 JDK 21（本机用的是 Android Studio 自带的 jbr）
+export JAVA_HOME="/path/to/jdk-21"
 export PATH="$JAVA_HOME/bin:$PATH"
 ./gradlew assembleDebug --console=plain
 ```
 
 在 Android Studio 中：`File > Open` 选本目录 → Gradle Sync → `Run 'app'`。
-注意 AS 的 Gradle JDK 需指向 `D:\Android\Android studio\jbr`（或任意 JDK 21）。
+注意 AS 的 Gradle JDK 需指向 JDK 21。
 
 ---
 
@@ -71,9 +74,9 @@ export PATH="$JAVA_HOME/bin:$PATH"
 | 2 | `Using kotlin.sourceSets DSL to add Kotlin sources is not allowed with built-in Kotlin`（KSP 生成目录） | AGP 9.1.1 内置的 KSP 2.2.10-2.0.2 仍用旧 DSL 注册生成源码 | 两条官方路：加 `android.disallowKotlinSourceSets=false` 抑制（治标，AGP 10 移除）或升到 KSP 2.3.6+（治本）。**选后者**，通过根工程 buildscript classpath 升级到 Kotlin 2.3.10 + KSP 2.3.6 |
 | 3 | `Plugin [id: 'org.jetbrains.kotlin.plugin.compose'] was not found` | `plugins{}` DSL 只从插件仓库解析，读不到父工程 buildscript classpath；改为 `apply()` 后又因 classpath 上只有实现构件、没有插件标识（marker）构件而找不到 | 在根工程 buildscript 里补齐三个 marker 构件（`*.gradle.plugin`），模块里用 `apply(plugin = ...)` |
 | 4 | `Unresolved reference 'ksp'` | `apply()` 方式不生成 Kotlin DSL 类型安全访问器 | 改用 `extensions.configure<KspExtension>("ksp")` 与 `dependencies { add("ksp", ...) }` |
-| 5 | 依赖要求 `compileSdk` ≥ 37，本机只有 `android-36.1` | Compose 1.12.1 / Lifecycle 2.11.0 等新版依赖已要求 API 37 | 安装 `platform-37.2`（命令行下载 + 解压到 SDK），`compileSdk = release(37){minorApiLevel=2}` |
+| 5 | 依赖要求 `compileSdk` ≥ 37，开发机只有 `android-36.1` | Compose 1.12.1 / Lifecycle 2.11.0 等新版依赖已要求 API 37 | 安装 `platform-37.2`（命令行下载 + 解压到 SDK），`compileSdk = release(37){minorApiLevel=2}` |
 
-环境副作用（需要知道）：为装平台包，在 `D:\Android\SDK\cmdline-tools\latest` 放了命令行工具
+环境副作用（需要知道）：为装平台包，在 SDK 的 `cmdline-tools/latest` 放了命令行工具
 （其自带 sdkmanager 版本太旧、读不懂新版仓库 XML，最终改用直接下载 platform 包解压的方式，
 命令行工具保留备用）。SDK 新增 `platforms\android-37.2`。
 
@@ -1288,3 +1291,85 @@ AI 辅助页顶部有入口「不会连电脑上的本地模型？点这里看�
 - `test/.../DateTimeUtilTest.kt`：新增 2 个测试（正常 / 非法日期兜底）。
 
 测试 253 → 255。
+
+---
+
+## 修：写日记时自动保存让界面晃一下
+
+### 现象
+
+日记编辑页停笔约 0.8 秒后触发自动保存，页面会明显抖动一次。
+
+### 根因
+
+不是保存本身在动 UI，而是**顶栏保存状态徽章的宽度在变**：
+
+| 时刻 | 文案 | 全角字数 |
+|------|------|----------|
+| 停笔前 | `未改动` | 3 |
+| 写入中 | `保存中…` | 4（省略号占一个全角） |
+| 写入完 | `已保存` | 3 |
+
+徽章在 `EditorHeader` 右侧那一行里。它一宽一窄，右侧行的总宽就跟着变；
+外层 Row 是 `Arrangement.SpaceBetween`、左边那块带 `weight`，
+所以左侧只读日期拿到的可用宽度也跟着变 —— 日期被挤到换行时顶栏高度变化，
+下面整个编辑区上下跳一次。`SAVING → SAVED` 只隔几十毫秒，一去一回看着就是"晃一下"。
+
+### 改动
+
+| 文件 | 改动 |
+|------|------|
+| `domain/AutosaveQueue.kt` | `SaveState` 枚举带 `label`；`保存中…` → `保存中`（规格原文就是「保存中」）；新增常数 `AUTOSAVE_LABEL_CHARS = 3` |
+| `ui/components/Fields.kt` | `SaveStateChip` 改读 `state.label`；按 `caption` 字号 × 3 给徽章留 `widthIn(min)` 兜底，字体缩放时也算得准 |
+| `test/.../AutosaveQueueTest.kt` | 新增 1 个测试：三个常态文案字数都等于 3，防止有人再"顺手加个省略号" |
+
+三个常态文案都是 3 个汉字，中文等宽 → 宽度恒定 → 自动保存那两次状态切换**不改任何布局尺寸**。
+
+### 一个刻意保留的差异
+
+`FAILED` 仍是 4 字「保存失败」（规格 §4.3 明确要求这个文案，不能缩成「未保存」），
+允许徽章撑宽。它是异常路径，出现时下方同时插入一条失败提示横幅，布局本来就该变。
+
+### 顺带
+
+文案收进 `SaveState` 而不是画在 UI 里，是因为**它的长度现在是个布局约束**：
+放同一处，改文案时能看到旁边那行注释，单测也拦得住。
+
+测试 255 → 256。
+
+---
+
+## 版本升到 1.1，release 签名固化进构建脚本
+
+### 改动
+
+| 文件 | 改动 |
+|------|------|
+| `app/build.gradle.kts` | `versionName` 1.0 → **1.1**、`versionCode` 1 → **2**；新增 `signingConfigs.localRelease` 并挂到 release 构建类型 |
+| `docs/PERF-ROLLBACK.md` | 更新打包说明：release 包现在自动签名，手动 zipalign/apksigner 只作为无密钥机器的兜底 |
+
+### 签名为什么没换
+
+之前每次交付都是构建完再手动 `zipalign` + `apksigner` 签，用的是本机
+`~/.android/debug.keystore`（SHA-1 `29:57:0F:94:15:FC:42:93:4C:F9:F2:FC:8A:A3:95:AA:3F:1B:EF:11`）。
+这次把同一把密钥**固化进构建脚本**：`./gradlew assembleRelease` 直接产出已签名的
+`app-release.apk`，不再需要手工签，也不会出现"忘了签"或换了另一把密钥的情况。
+
+Android 只允许**同一签名**的包覆盖安装。换密钥就得先卸载，手机上的日记会一起没掉，
+所以刻意沿用原密钥。真要换成正式发布密钥，得先备份数据、并明确知道要重装。
+
+密钥只在开发者本机、不进版本库；文件不存在时脚本跳过签名配置，构建仍能出未签名包
+（此时才需要手动签）。密码是 Android 调试密钥的固定公开值，不是秘密。
+
+### 版本号
+
+`versionCode` 一并递增到 2：Android 拒绝安装 versionCode 比已装版本更低的包，
+只改 `versionName` 会让下一次升级卡住。设置页「关于」从 PackageManager 读
+`versionName`，显示 `拾页 v1.1`，没有别处写死版本号。
+
+### 验证
+
+- `aapt2 dump badging`：`versionCode='2' versionName='1.1'`
+- `apksigner verify --print-certs`：签名 SHA-1 与旧包一致 → 可直接覆盖安装
+- `testDebugUnitTest` 256 个全过；`assembleDebug` / `assembleRelease` 均 SUCCESSFUL
+- 签名包 2.50 MB

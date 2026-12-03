@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
@@ -51,9 +52,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalDensity
 import com.shiye.journal.domain.DateInput
 import com.shiye.journal.domain.DateInputResult
 import com.shiye.journal.domain.PeriodKind
+import com.shiye.journal.domain.SaveState
 import com.shiye.journal.ui.theme.ShiyeExtras
 import com.shiye.journal.ui.theme.ShiyeType
 import com.shiye.journal.util.DateTimeUtil
@@ -677,35 +680,37 @@ fun <T> ChipSelector(
  *
  * 规格要求"不得只靠颜色表达状态"，所以这里**一定有文字**，
  * 颜色只是辅助：失败 = 危险色 + "保存失败"；成功 = 强调色 + "已保存"。
+ *
+ * **宽度必须稳定**，这是修过一个真 bug 的地方：
+ * 自动保存会在一秒内走过 IDLE → SAVING → SAVED。原先 SAVING 写的是 `保存中…`，
+ * 比 `未改动` / `已保存` 宽一个全角字，于是顶栏右侧那一行的宽度来回变，
+ * 左侧只读日期的可用宽度跟着变 —— 日期一旦被挤到换行，整页内容就上下晃一次。
+ * 现在三个常态文案字数统一（见 [SaveState.AUTOSAVE_LABEL_CHARS]），
+ * 再按这个字数给徽章留一个最小宽度做兜底，切状态只换文字和颜色，布局一个 dp 都不动。
+ *
+ * [SaveState.FAILED] 是 4 个字，允许徽章撑宽：那是异常路径，
+ * 下方同时会出现一条失败提示横幅，布局本来就该变。
  */
 @Composable
-fun SaveStateChip(state: com.shiye.journal.domain.SaveState, modifier: Modifier = Modifier) {
-    val (text, background, content) = when (state) {
-        com.shiye.journal.domain.SaveState.IDLE -> Triple(
-            "未改动",
-            ShiyeExtras.surface2,
-            MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        com.shiye.journal.domain.SaveState.SAVING -> Triple(
-            "保存中…",
-            ShiyeExtras.accentSoft,
-            ShiyeExtras.accentStrong
-        )
-
-        com.shiye.journal.domain.SaveState.SAVED -> Triple(
-            "已保存",
-            ShiyeExtras.accentSoft,
-            ShiyeExtras.accentStrong
-        )
-
-        com.shiye.journal.domain.SaveState.FAILED -> Triple(
-            "保存失败",
-            ShiyeExtras.dangerSoft,
-            MaterialTheme.colorScheme.error
-        )
+fun SaveStateChip(state: SaveState, modifier: Modifier = Modifier) {
+    val (background, content) = when (state) {
+        SaveState.IDLE -> ShiyeExtras.surface2 to MaterialTheme.colorScheme.onSurfaceVariant
+        SaveState.SAVING,
+        SaveState.SAVED -> ShiyeExtras.accentSoft to ShiyeExtras.accentStrong
+        SaveState.FAILED -> ShiyeExtras.dangerSoft to MaterialTheme.colorScheme.error
     }
-    StatusChip(text = text, modifier = modifier, backgroundColor = background, contentColor = content)
+
+    // caption 用 sp，toPx() 会把系统字体缩放算进去；16.dp 是 StatusChip 左右各 8dp 的内边距
+    val minWidth = with(LocalDensity.current) {
+        (ShiyeType.caption.fontSize.toPx() * SaveState.AUTOSAVE_LABEL_CHARS).toDp()
+    } + 16.dp
+
+    StatusChip(
+        text = state.label,
+        modifier = modifier.widthIn(min = minWidth),
+        backgroundColor = background,
+        contentColor = content
+    )
 }
 
 /**
